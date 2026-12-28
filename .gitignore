@@ -1,0 +1,26 @@
+# Build artifacts
+bin/
+obj/
+dist/
+out/
+*.nupkg
+
+# IDE & user files
+.vs/
+.idea/
+*.user
+*.suo
+*.DotSettings.user
+*.sln.docstates
+
+# Certificates & secrets (never commit private keys!)
+*.pfx
+*.p12
+*.cer
+*.key
+.env
+
+# Temp / OS
+Thumbs.db
+.DS_Store
+*.log
