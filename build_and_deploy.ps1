@@ -1,5 +1,5 @@
 param(
-    [string[]]$Versions = @("2021", "2023", "2024", "2025"),
+    [string[]]$Versions = @("2021", "2022", "2023", "2024", "2025"),
     [switch]$Deploy,
     [switch]$BuildInstaller
 )
@@ -45,12 +45,16 @@ foreach ($v in $Versions) {
     Write-Host "Packaged Addin R$v -> $dstOut" -ForegroundColor Green
 
     if ($Deploy) {
-        $installDir = Join-Path $env:LocalAppData "RevitSEP\addin\R$v"
+        $installDir = Join-Path $env:ProgramData "RevitSEP\addin\R$v"
         if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force }
         New-Item -ItemType Directory -Force -Path $installDir | Out-Null
         Copy-Item "$dstOut\*" $installDir -Recurse -Force
 
-        $addinDir = Join-Path $env:AppData "Autodesk\Revit\Addins\$v"
+        # Remove legacy per-user manifest if present to prevent duplicate AddInId
+        $legacyManifest = Join-Path $env:AppData "Autodesk\Revit\Addins\$v\RevitSep.addin"
+        if (Test-Path $legacyManifest) { Remove-Item $legacyManifest -Force -ErrorAction SilentlyContinue }
+
+        $addinDir = Join-Path $env:ProgramData "Autodesk\Revit\Addins\$v"
         New-Item -ItemType Directory -Force -Path $addinDir | Out-Null
         $dllPath = Join-Path $installDir "RevitSep.Addin.dll"
         $manifest = @"
@@ -104,6 +108,7 @@ $revitSkillNames = @(
     "revit-ios-modeling"
 )
 $skillSrcCandidates = @(
+    (Join-Path $root "skills"),
     (Join-Path $env:USERPROFILE ".gemini\config\skills"),
     (Join-Path $env:LocalAppData "RevitSEP\skills")
 )
@@ -142,10 +147,13 @@ if ($Deploy) {
     Write-Host "Deployed sep.exe -> $cliInstall\sep.exe" -ForegroundColor Green
 
     $skillsInstall = Join-Path $env:LocalAppData "RevitSEP\skills"
-    if (Test-Path $skillsInstall) { Remove-Item $skillsInstall -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $skillsInstall | Out-Null
-    Copy-Item "$skillsDist\*" $skillsInstall -Recurse -Force
-    Write-Host "Deployed canonical skills -> $skillsInstall" -ForegroundColor Green
+    foreach ($dir in (Get-ChildItem $skillsDist -Directory)) {
+        $dstSkill = Join-Path $skillsInstall $dir.Name
+        if (Test-Path $dstSkill) { Remove-Item $dstSkill -Recurse -Force }
+        Copy-Item $dir.FullName $dstSkill -Recurse -Force
+    }
+    Write-Host "Deployed canonical bundled skills (preserving user vault) -> $skillsInstall" -ForegroundColor Green
 }
 
 if ($BuildInstaller) {

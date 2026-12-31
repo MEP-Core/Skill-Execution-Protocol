@@ -75,9 +75,15 @@ namespace RevitSep.Addin
 
         private void ApplyStatus(SepConnectionSnapshot s)
         {
-            RevitMetaText.Text = $"Revit {s.RevitVersion ?? "?"}  ·  PID {s.ProcessId}  ·  v1.0";
+            RevitMetaText.Text = $"Revit {s.RevitVersion ?? "?"}  ·  PID {s.ProcessId}  ·  v{RevitSep.Protocol.SepConstants.ProtocolVersion}";
 
-            if (s.IsBusy)
+            if (!s.IsRunning)
+            {
+                SetIndicator("#64748B");
+                StatusHeadline.Text = "Интеграция SEP отключена";
+                BusyBar.Visibility = Visibility.Collapsed;
+            }
+            else if (s.IsBusy)
             {
                 SetIndicator("#FF7A18");
                 StatusHeadline.Text = "Выполняется задача ИИ...";
@@ -112,9 +118,9 @@ namespace RevitSep.Addin
                 ? $"  ·  {s.LastClientActivity.Value:HH:mm:ss}"
                 : "";
             StatsSubText.Text = $"Операций: {s.CompletedCount}{lastAct}";
-            FooterStatusText.Text = string.IsNullOrEmpty(s.PipeName)
-                ? "Канал SEP активен"
-                : $"Канал: {s.PipeName}";
+            FooterStatusText.Text = !s.IsRunning
+                ? "Остановлено из панели в трее"
+                : (string.IsNullOrEmpty(s.PipeName) ? "Канал SEP активен" : $"Канал: {s.PipeName}");
         }
 
         private void SetIndicator(string hex)

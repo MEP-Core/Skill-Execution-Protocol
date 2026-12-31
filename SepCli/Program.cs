@@ -82,7 +82,7 @@ namespace SepCli
 
                     case "launch":
                     {
-                        if (args.Length < 2) throw new ArgumentException("Usage: sep launch <2021|2023|2024|2025[,...]> [--timeout 600] [--no-wait] [--keep-alive]");
+                        if (args.Length < 2) throw new ArgumentException("Usage: sep launch <2021|2022|2023|2024|2025[,...]> [--timeout 600] [--no-wait] [--keep-alive]");
                         int timeout = GetIntFlag(args, "--timeout") ?? 600;
                         bool keepAlive = HasFlag(args, "--keep-alive");
                         var versionsArg = args[1].Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
@@ -125,7 +125,7 @@ namespace SepCli
 
                     case "wait":
                     {
-                        if (args.Length < 2) throw new ArgumentException("Usage: sep wait <2021|2023|2024|2025[,...]> [--timeout 600]");
+                        if (args.Length < 2) throw new ArgumentException("Usage: sep wait <2021|2022|2023|2024|2025[,...]> [--timeout 600]");
                         int timeout = GetIntFlag(args, "--timeout") ?? 600;
                         var versionsArg = args[1].Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
                         var list = await SepProcessMonitor.LaunchOrWaitAsync(versionsArg, timeout, launchMissing: false);
@@ -207,6 +207,90 @@ namespace SepCli
                         return resp.Success ? 0 : 1;
                     }
 
+                    case "integration":
+                    {
+                        string sub = args.Length > 1 ? args[1].ToLowerInvariant() : "status";
+                        var cfg = SepConfig.Load();
+                        string revitYr = GetStrFlag(args, "--revit");
+
+                        if (sub == "on" || sub == "enable")
+                        {
+                            if (!string.IsNullOrWhiteSpace(revitYr))
+                                cfg.DisabledRevitVersions.RemoveAll(v => string.Equals(v, revitYr, StringComparison.OrdinalIgnoreCase));
+                            else
+                                cfg.RevitIntegrationEnabled = true;
+                            cfg.Save();
+                            await SepSkillManager.ApplySelectionAsync(cfg, downloadFromGitHub: false);
+                        }
+                        else if (sub == "off" || sub == "disable")
+                        {
+                            if (!string.IsNullOrWhiteSpace(revitYr))
+                            {
+                                if (!cfg.DisabledRevitVersions.Any(v => string.Equals(v, revitYr, StringComparison.OrdinalIgnoreCase)))
+                                    cfg.DisabledRevitVersions.Add(revitYr);
+                            }
+                            else
+                            {
+                                cfg.RevitIntegrationEnabled = false;
+                            }
+                            cfg.Save();
+                            await SepSkillManager.ApplySelectionAsync(cfg, downloadFromGitHub: false);
+                            SepMcpManager.ApplyMcpConfigs(cfg, new System.Collections.Generic.HashSet<string>());
+                        }
+
+                        var payload = new
+                        {
+                            revitIntegrationEnabled = cfg.RevitIntegrationEnabled,
+                            disabledRevitVersions = cfg.DisabledRevitVersions,
+                            revitVersions = SepMcpManager.DetectRevitVersions(cfg),
+                            thirdPartyAddins = SepMcpManager.DetectThirdPartyMcpAddins()
+                        };
+                        Console.WriteLine(JsonConvert.SerializeObject(payload, Formatting.Indented));
+                        return 0;
+                    }
+
+                    case "mcp-config":
+                    {
+                        string sub = args.Length > 1 ? args[1].ToLowerInvariant() : "list";
+                        var cfg = SepConfig.Load();
+                        var servers = SepMcpManager.DiscoverAndMergeServers(cfg);
+                        cfg.McpServers = servers;
+
+                        if (sub == "enable" && args.Length >= 3)
+                        {
+                            var srv = servers.FirstOrDefault(s => string.Equals(s.Id, args[2], StringComparison.OrdinalIgnoreCase))
+                                      ?? throw new ArgumentException($"MCP server '{args[2]}' not found.");
+                            srv.Enabled = true;
+                            var toggled = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase) { srv.Id };
+                            var res = SepMcpManager.ApplyMcpConfigs(cfg, toggled);
+                            Console.WriteLine(JsonConvert.SerializeObject(res, Formatting.Indented));
+                            return res.Errors.Count == 0 ? 0 : 1;
+                        }
+                        if (sub == "disable" && args.Length >= 3)
+                        {
+                            var srv = servers.FirstOrDefault(s => string.Equals(s.Id, args[2], StringComparison.OrdinalIgnoreCase))
+                                      ?? throw new ArgumentException($"MCP server '{args[2]}' not found.");
+                            srv.Enabled = false;
+                            var toggled = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase) { srv.Id };
+                            var res = SepMcpManager.ApplyMcpConfigs(cfg, toggled);
+                            Console.WriteLine(JsonConvert.SerializeObject(res, Formatting.Indented));
+                            return res.Errors.Count == 0 ? 0 : 1;
+                        }
+                        if (sub == "sync")
+                        {
+                            var res = SepMcpManager.ApplyMcpConfigs(cfg, new System.Collections.Generic.HashSet<string>());
+                            Console.WriteLine(JsonConvert.SerializeObject(res, Formatting.Indented));
+                            return res.Errors.Count == 0 ? 0 : 1;
+                        }
+
+                        Console.WriteLine(JsonConvert.SerializeObject(new
+                        {
+                            servers,
+                            clients = SepMcpManager.DetectMcpClientTargets(cfg)
+                        }, Formatting.Indented));
+                        return 0;
+                    }
+
                     case "skills":
                     {
                         string sub = args.Length > 1 ? args[1].ToLowerInvariant() : "list";
@@ -222,7 +306,21 @@ namespace SepCli
                             Console.WriteLine(SepSkillStore.ReadSkillFile(args[2], rel));
                             return 0;
                         }
-                        throw new ArgumentException("Usage: sep skills list [--all] | sep skills read <skillName> [relativePath]");
+                        if (sub == "update")
+                        {
+                            var cfg = SepConfig.Load();
+                            await SepSkillManager.RefreshRemoteCatalogAsync(cfg);
+                            var upds = await SepSkillManager.CheckSkillUpdatesAsync(cfg);
+                            if (upds.Count == 0)
+                            {
+                                Console.WriteLine(JsonConvert.SerializeObject(new { updated = 0, message = "All GitHub-linked skills are up to date." }, Formatting.Indented));
+                                return 0;
+                            }
+                            var res = await SepSkillManager.UpdateOutdatedSkillsAsync(upds, cfg, msg => { Console.Error.WriteLine($"[SEP] {msg}"); Console.Error.Flush(); });
+                            Console.WriteLine(JsonConvert.SerializeObject(new { updated = res.DownloadedSkills, deployedAgents = res.DeployedAgents, errors = res.Errors }, Formatting.Indented));
+                            return res.Errors.Count == 0 ? 0 : 1;
+                        }
+                        throw new ArgumentException("Usage: sep skills list [--all] | sep skills read <skillName> [relativePath] | sep skills update");
                     }
 
                     default:
@@ -264,13 +362,15 @@ Commands:
   sep setup-agent                                       Deploy enabled skills to all detected local AI agents
   sep instances                                         List running Revit instances with SEP addin
   sep dialogs                                           Inspect running Revit processes and blocking startup dialogs
-  sep launch <2021|2023|2024|2025[,...]> [--timeout N]  Launch 1+ Revit versions and wait (monitors sequential dialogs)
-  sep wait <2021|2023|2024|2025[,...]> [--timeout N]    Wait for running Revit version(s) to clear dialogs and connect SEP
+  sep launch <2021|2022|2023|2024|2025[,...]> [--timeout N]  Launch 1+ Revit versions and wait (monitors sequential dialogs)
+  sep wait <2021|2022|2023|2024|2025[,...]> [--timeout N]    Wait for running Revit version(s) to clear dialogs and connect SEP
   sep exec --code ""..."" [--pid N] [--dry-run]      Execute C# code in Revit via Roslyn
   sep exec --file script.cs [--pid N] [--dry-run]  Execute C# script file in Revit
   sep docs <list|open|new_project|new_family|save|close> [--pid N] [--path ...]
   sep api <Type.Member> [--pid N] [--max 30]       Live reflection lookup in loaded RevitAPI.dll
-  sep skills list [--all] | read <name> [relPath]  Discover and read enabled Markdown skills
+  sep skills list [--all] | read <name> | update   Discover, read, or auto-update GitHub-linked skills
+  sep integration [status|on|off] [--revit YYYY]   Enable or disable SEP integration in Revit (global or per-version)
+  sep mcp-config [list|enable <id>|disable <id>|sync]  Manage multiple MCP servers across detected AI clients
   sep mcp                                          Start thin 5-tool stdio MCP bridge for external AI clients");
         }
     }

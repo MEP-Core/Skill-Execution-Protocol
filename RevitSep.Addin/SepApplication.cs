@@ -27,6 +27,8 @@ namespace RevitSep.Addin
         private string _revitBuild;
         private string _pipeName;
         private DateTime _lastHeartbeatWriteUtc = DateTime.MinValue;
+        private DateTime _lastConfigWriteUtc = DateTime.MinValue;
+        private volatile bool _integrationPaused;
         private Timer _fallbackTimer;
         private volatile string _lastDocTitle;
         private volatile string _lastDocPath;
@@ -34,7 +36,27 @@ namespace RevitSep.Addin
         private volatile bool _lastIsOpen;
         private volatile string _uiState = "Ready";
 
+        private static bool _resolverInstalled;
+
+        static SepApplication()
+        {
+            InstallAssemblyResolver();
+        }
+
         public Result OnStartup(UIControlledApplication application)
+        {
+            try
+            {
+                return OnStartupCore(application);
+            }
+            catch (Exception ex)
+            {
+                LogStartupError(ex);
+                throw;
+            }
+        }
+
+        private Result OnStartupCore(UIControlledApplication application)
         {
             Instance = this;
             StartTimeUtc = DateTime.UtcNow;
@@ -43,6 +65,21 @@ namespace RevitSep.Addin
 
             _revitVersion = application.ControlledApplication.VersionNumber;
             _revitBuild = application.ControlledApplication.VersionBuild;
+
+            // Check user toggle in %LocalAppData%\RevitSEP\config.json (zero-UAC ON/OFF per Revit version)
+            var startupCfg = SepConfig.Load();
+            if (!startupCfg.IsRevitVersionEnabled(_revitVersion))
+            {
+                LogStartupInfo($"SEP integration is disabled for Revit {_revitVersion} in config.json — skipping load.");
+                return Result.Succeeded;
+            }
+            try
+            {
+                string cfgPath = SepConfig.GetConfigPath();
+                if (File.Exists(cfgPath)) _lastConfigWriteUtc = File.GetLastWriteTimeUtc(cfgPath);
+            }
+            catch { }
+
             int pid = Process.GetCurrentProcess().Id;
             _pipeName = SepConstants.GetPipeName(_revitVersion, pid);
 
@@ -101,7 +138,7 @@ namespace RevitSep.Addin
             WriteRegistryFile();
 
             application.Idling += OnIdling;
-            _fallbackTimer = new Timer(_ => WriteRegistryFile(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10));
+            _fallbackTimer = new Timer(_ => OnBackgroundTick(), null, TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(3));
 
             return Result.Succeeded;
         }
@@ -166,16 +203,54 @@ namespace RevitSep.Addin
         {
             SepActivityBus.UpdateStatus(s =>
             {
-                s.IsRunning = true;
+                s.IsRunning = !_integrationPaused;
                 s.IsDocumentOpen = _lastIsOpen;
                 s.IsFamilyDocument = _lastIsFamily;
-                s.IsBusy = string.Equals(_uiState, "Busy", StringComparison.OrdinalIgnoreCase);
+                s.IsBusy = !_integrationPaused && string.Equals(_uiState, "Busy", StringComparison.OrdinalIgnoreCase);
                 s.ActiveDocumentTitle = _lastDocTitle;
                 s.RevitVersion = _revitVersion;
                 s.ProcessId = Process.GetCurrentProcess().Id;
-                s.PipeName = _pipeName;
+                s.PipeName = _integrationPaused ? null : _pipeName;
                 s.CompletedCount = Interlocked.Read(ref ExecutedScriptsCount);
             });
+        }
+
+        private void OnBackgroundTick()
+        {
+            try
+            {
+                string cfgPath = SepConfig.GetConfigPath();
+                if (File.Exists(cfgPath))
+                {
+                    DateTime mtime = File.GetLastWriteTimeUtc(cfgPath);
+                    if (mtime != _lastConfigWriteUtc)
+                    {
+                        _lastConfigWriteUtc = mtime;
+                        var cfg = SepConfig.Load();
+                        bool shouldRun = cfg.IsRevitVersionEnabled(_revitVersion);
+                        if (!shouldRun && !_integrationPaused)
+                        {
+                            _integrationPaused = true;
+                            try { PipeServer?.Stop(); } catch { }
+                            try { if (!string.IsNullOrEmpty(_registryFilePath) && File.Exists(_registryFilePath)) File.Delete(_registryFilePath); } catch { }
+                            PushBusStatus();
+                            SepActivityBus.AddInfo("Интеграция SEP отключена в трее", "Канал ИИ остановлен. После перезапуска Revit вкладка SEP скроется.");
+                        }
+                        else if (shouldRun && _integrationPaused)
+                        {
+                            _integrationPaused = false;
+                            try { PipeServer?.Start(); } catch { }
+                            WriteRegistryFile();
+                            PushBusStatus();
+                            SepActivityBus.AddInfo("Интеграция SEP включена", $"Revit {_revitVersion} снова готов к приёму команд от ИИ-агента.");
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            if (!_integrationPaused && (DateTime.UtcNow - _lastHeartbeatWriteUtc).TotalSeconds >= 9.0)
+                WriteRegistryFile();
         }
 
         public SepInstanceInfo GetCurrentInfo()
@@ -202,7 +277,7 @@ namespace RevitSep.Addin
         {
             try
             {
-                if (string.IsNullOrEmpty(_registryFilePath)) return;
+                if (_integrationPaused || string.IsNullOrEmpty(_registryFilePath)) return;
                 _lastHeartbeatWriteUtc = DateTime.UtcNow;
                 string json = JsonConvert.SerializeObject(GetCurrentInfo(), Formatting.Indented);
                 string tmp = _registryFilePath + ".tmp";
@@ -213,8 +288,42 @@ namespace RevitSep.Addin
             catch { }
         }
 
+        private static void LogStartupInfo(string message)
+        {
+            try
+            {
+                string logDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "RevitSEP", "logs");
+                Directory.CreateDirectory(logDir);
+                string logPath = Path.Combine(logDir, "addin_startup.log");
+                File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] INFO: {message}\r\n", new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        private static void LogStartupError(Exception ex)
+        {
+            try
+            {
+                string logDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "RevitSEP", "logs");
+                Directory.CreateDirectory(logDir);
+                string logPath = Path.Combine(logDir, "addin_startup.log");
+                string asmLoc = "";
+                try { asmLoc = Assembly.GetExecutingAssembly().Location; } catch { }
+                File.AppendAllText(logPath,
+                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Assembly={asmLoc}\r\n{ex}\r\n---\r\n",
+                    new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
         private static void InstallAssemblyResolver()
         {
+            if (_resolverInstalled) return;
+            _resolverInstalled = true;
             string addinDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
             AppDomain.CurrentDomain.AssemblyResolve += (sender, args) =>
             {

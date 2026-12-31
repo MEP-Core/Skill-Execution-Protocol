@@ -2,7 +2,7 @@
 name: revit-sep
 version: 1.0.0
 description: >-
-  SEP (Skill-Execution Protocol) for Autodesk Revit (2021 / 2023 / 2024 / 2025) — прямое
+  SEP (Skill-Execution Protocol) for Autodesk Revit (2021 / 2022 / 2023 / 2024 / 2025) — прямое
   управление запущенным Revit через локальный CLI-клиент `sep.exe` (Windows Named Pipes +
   ExternalEvent + встроенный Roslyn C#-раннер + SDK `Sep.*`), полностью без MCP.
   Использовать при любых задачах чтения, моделирования, аудита, оформления или работы
@@ -11,9 +11,9 @@ description: >-
 
 # SEP (Skill-Execution Protocol) for Autodesk Revit
 
-Прямой кодовый мост к запущенному Autodesk Revit (**2021 / 2023 / 2024 / 2025**) через локальный CLI `sep.exe` — **полностью без MCP**, работает с любой ИИ-моделью и любым агентом (Antigravity, Claude Code, Codex, Cursor, Gemini CLI, Windsurf и др.).
+Прямой кодовый мост к запущенному Autodesk Revit (**2021 / 2022 / 2023 / 2024 / 2025**) через локальный CLI `sep.exe` — **полностью без MCP**, работает с любой ИИ-моделью и любым агентом (Antigravity, Claude Code, Codex, Cursor, Gemini CLI, Windsurf и др.).
 
-- **CLI:** `sep` (полный путь: `%LocalAppData%\RevitSEP\app\sep.exe` или `%LocalAppData%\RevitSEP\cli\sep.exe`, добавлен в пользовательский `PATH`). Если в уже открытой сессии терминала голый `sep` не находится, вызывай напрямую `& "$env:LOCALAPPDATA\RevitSEP\app\sep.exe" ...`.
+- **CLI:** `sep` (полный путь: `C:\ProgramData\RevitSEP\app\sep.exe`, добавлен в системный `PATH`). Если в уже открытой сессии терминала голый `sep` не находится, вызывай напрямую `& "$env:ProgramData\RevitSEP\app\sep.exe" ...`.
 - **Первичное подключение (любая модель):** команда `sep connect` за один вызов возвращает список живых Revit, открытые диалоги, активные скиллы пользователя и текст данного скилла.
 - **Песочница Windows:** если агент запускает команды терминала в песочнице, выполняй `sep ...` с доступом к локальным Windows Named Pipes (в Antigravity — `BypassSandbox: true`).
 - **Живой монитор в Revit:** всегда передавай человекопонятный `--summary "..."` (3–8 слов по-русски) в `sep exec` и пиши краткие итоги через `Sep.Log(...)` — они отображаются карточками в пристыкованной панели **«SEP — Монитор ИИ»** внутри Revit.
@@ -69,7 +69,7 @@ sep api "Floor.Create" [--pid <PID>] [--max 30]
 sep api "FamilyItemFactory.NewBlend" [--pid <PID>]
 sep api "BuiltInParameter.EXTRUSION" [--pid <PID>]
 ```
-Работает за ~20 мс прямо в памяти текущей версии Revit (`2021 / 2023 / 2024 / 2025`), даже без открытого документа.
+Работает за ~20 мс прямо в памяти текущей версии Revit (`2021 / 2022 / 2023 / 2024 / 2025`), даже без открытого документа.
 
 ### 4. Выполнение C# в Revit через Roslyn (`sep exec`)
 - **Основной способ (рекомендуется всегда, если есть кавычки, `$"..."` или больше 1 строки):** сохранить C#-скрипт в `$env:TEMP\task.cs` (UTF-8) и передать `--file`:
@@ -110,7 +110,7 @@ sep skills read revit-ios-families [references/revit-api-recipes.md]
 ## Обязательные правила работы с SEP
 1. Сначала проверь `sep instances`; если нужная версия не запущена — запускай по протоколу `sep launch --keep-alive` + `sep wait` (никогда не зависай без фонового `sep wait`).
 2. Если `uiState == "Busy"` или команда зависла по таймауту — сразу вызови `sep dialogs`, чтобы увидеть открытое модальное окно в Revit.
-3. При сомнениях в сигнатуре API между Revit `2021 / 2023 / 2024 / 2025` (особенно `ElementId.IntegerValue` vs `.Value`, `Floor.Create`, `UnitTypeId`) — сначала вызови `sep api "Type.Member"`.
+3. При сомнениях в сигнатуре API между Revit `2021 / 2022 / 2023 / 2024 / 2025` (особенно `ElementId.IntegerValue` vs `.Value`, `Floor.Create`, `UnitTypeId`) — сначала вызови `sep api "Type.Member"`.
 4. При создании/дублировании `FamilySymbol` (двери, окна, фитинги) **обязательно вызывай `Doc.Regenerate()` ДО `NewFamilyInstance(...)`**, иначе проёмы не вырежутся в стене.
 5. Всегда проверяй `TransactionStatus` и массив `failures` в JSON-ответе; при сложных изменениях сначала прогоняй `--dry-run`.
 6. Для визуального контроля геометрии вызывай `Sep.Capture3DPreview(...)` и проверяй полученный PNG через `read_file`.

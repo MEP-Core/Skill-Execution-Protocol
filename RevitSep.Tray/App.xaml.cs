@@ -35,7 +35,10 @@ namespace RevitSep.Tray
             int renderIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--render-preview", StringComparison.OrdinalIgnoreCase));
             if (renderIdx >= 0 && renderIdx + 1 < e.Args.Length)
             {
-                RenderPreviewAndExit(e.Args[renderIdx + 1], e.Args.Any(a => a == "--demo-update"));
+                bool demoUpdate = e.Args.Any(a => a == "--demo-update");
+                bool openMcpTab = e.Args.Any(a => string.Equals(a, "--tab-mcp", StringComparison.OrdinalIgnoreCase));
+                bool demoBothMcp = e.Args.Any(a => string.Equals(a, "--demo-both-mcp", StringComparison.OrdinalIgnoreCase));
+                RenderPreviewAndExit(e.Args[renderIdx + 1], demoUpdate, openMcpTab, demoBothMcp);
                 return;
             }
 
@@ -62,15 +65,12 @@ namespace RevitSep.Tray
             _updateBadgeIcon = CreateBadgedIcon(_normalIcon);
 
             _flyout = new TrayFlyoutWindow();
-            _flyout.UpdateAvailabilityChanged += res =>
+            _flyout.BadgeStatusChanged += (hasUpdates, tipText) =>
             {
                 if (_trayIcon != null)
                 {
-                    bool hasUpd = res != null && res.IsUpdateAvailable;
-                    _trayIcon.Icon = hasUpd ? _updateBadgeIcon : _normalIcon;
-                    _trayIcon.Text = hasUpd
-                        ? $"SEP v{SepConstants.ProtocolVersion} — доступна v{res.LatestVersion}"
-                        : $"SEP v{SepConstants.ProtocolVersion} — Платформа скиллов";
+                    _trayIcon.Icon = hasUpdates ? _updateBadgeIcon : _normalIcon;
+                    _trayIcon.Text = tipText.Length > 63 ? tipText.Substring(0, 63) : tipText;
                 }
             };
 
@@ -92,9 +92,16 @@ namespace RevitSep.Tray
         private void SetupTrayIcon()
         {
             var menu = new Forms.ContextMenuStrip();
-            var openItem = new Forms.ToolStripMenuItem("Настроить скиллы...");
+            var openItem = new Forms.ToolStripMenuItem("Настроить SEP (скиллы и MCP)...");
             openItem.Font = new Font(openItem.Font, System.Drawing.FontStyle.Bold);
             openItem.Click += (_, _) => Dispatcher.Invoke(ToggleFlyout);
+
+            var openMcpItem = new Forms.ToolStripMenuItem("Revit и MCP-серверы...");
+            openMcpItem.Click += (_, _) => Dispatcher.Invoke(() =>
+            {
+                _flyout.ShowAtTray();
+                _flyout.SwitchTab("REVIT_MCP");
+            });
 
             var updateItem = new Forms.ToolStripMenuItem("Проверить обновления");
             updateItem.Click += (_, _) => Dispatcher.Invoke(async () =>
@@ -128,6 +135,7 @@ namespace RevitSep.Tray
             exitItem.Click += (_, _) => Dispatcher.Invoke(Shutdown);
 
             menu.Items.Add(openItem);
+            menu.Items.Add(openMcpItem);
             menu.Items.Add(updateItem);
             menu.Items.Add(new Forms.ToolStripSeparator());
             menu.Items.Add(_autoStartItem);
@@ -167,19 +175,39 @@ namespace RevitSep.Tray
         private async Task CheckStartupUpdatesAsync()
         {
             await Task.Delay(3000);
-            var res = await UpdateService.CheckForUpdatesAsync(SepConfig.Load());
-            if (res.IsUpdateAvailable)
+            var cfg = SepConfig.Load();
+            await SepSkillManager.RefreshRemoteCatalogAsync(cfg);
+
+            var platTask = UpdateService.CheckForUpdatesAsync(cfg);
+            var skillTask = SepSkillManager.CheckSkillUpdatesAsync(cfg);
+            await Task.WhenAll(platTask, skillTask);
+
+            var platRes = platTask.Result;
+            var skillUpds = skillTask.Result;
+
+            Dispatcher.Invoke(() =>
             {
-                Dispatcher.Invoke(() =>
+                if (platRes.IsUpdateAvailable) _flyout.ShowUpdateBanner(platRes);
+                if (skillUpds.Count > 0) _flyout.ShowSkillUpdatesBanner(skillUpds);
+
+                if (platRes.IsUpdateAvailable)
                 {
-                    _flyout.ShowUpdateBanner(res);
                     _trayIcon?.ShowBalloonTip(
                         5000,
-                        $"Доступна SEP v{res.LatestVersion}",
+                        $"Доступна SEP v{platRes.LatestVersion}",
                         "Нажмите на уведомление, чтобы обновиться.",
                         Forms.ToolTipIcon.Info);
-                });
-            }
+                }
+                else if (skillUpds.Count > 0)
+                {
+                    string names = string.Join(", ", skillUpds.Select(u => $"{u.Name} v{u.RemoteVersion}"));
+                    _trayIcon?.ShowBalloonTip(
+                        5000,
+                        "Доступны обновления скиллов SEP",
+                        $"{names} — нажмите, чтобы обновить на лету.",
+                        Forms.ToolTipIcon.Info);
+                }
+            });
         }
 
         private void StartShowSignalListener()
@@ -236,7 +264,7 @@ namespace RevitSep.Tray
             catch { return baseIcon; }
         }
 
-        private void RenderPreviewAndExit(string outPath, bool demoUpdate)
+        private void RenderPreviewAndExit(string outPath, bool demoUpdate, bool openMcpTab, bool demoBothMcp)
         {
             var win = new TrayFlyoutWindow();
             if (demoUpdate)
@@ -246,9 +274,21 @@ namespace RevitSep.Tray
                     IsUpdateAvailable = true,
                     CurrentVersion = SepConstants.ProtocolVersion,
                     LatestVersion = "1.1.0",
-                    Notes = "Ускорен запуск Revit 2025, добавлена автоподпись DLL и новые рецепты ИОС."
+                    Notes = "Ускорен запуск Revit 2025, добавлен Revit 2022 и автообновление скиллов."
+                });
+                win.ShowSkillUpdatesBanner(new System.Collections.Generic.List<SepSkillUpdateInfo>
+                {
+                    new SepSkillUpdateInfo
+                    {
+                        Name = "revit-ios-families",
+                        DisplayTitle = "Семейства ИОС",
+                        LocalVersion = "1.1.0",
+                        RemoteVersion = "1.2.0"
+                    }
                 });
             }
+            if (demoBothMcp) win.DemoSelectBothMcpsForPreview();
+            if (openMcpTab) win.SwitchTab("REVIT_MCP");
             win.ShowInTaskbar = false;
             win.Left = -2000;
             win.Top = -2000;

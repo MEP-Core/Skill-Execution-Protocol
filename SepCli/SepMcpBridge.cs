@@ -22,12 +22,13 @@ namespace SepCli
 
         public static async Task RunStdioLoopAsync()
         {
-            Console.InputEncoding = Encoding.UTF8;
+            Console.InputEncoding = new UTF8Encoding(false);
             Console.OutputEncoding = new UTF8Encoding(false);
 
             string line;
             while ((line = await Console.In.ReadLineAsync()) != null)
             {
+                line = line.TrimStart('\uFEFF').Trim();
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 JObject req = null;
                 try

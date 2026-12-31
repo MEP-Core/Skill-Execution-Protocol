@@ -8,7 +8,7 @@ namespace RevitSep.Protocol
     public static class SepConstants
     {
         public const string ProtocolName = "SEP";
-        public const string ProtocolVersion = "1.0.0";
+        public const string ProtocolVersion = "2.0.0";
         public const string PipePrefix = "RevitSEP-";
 
         public static string GetRegistryDirectory()

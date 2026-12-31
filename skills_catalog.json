@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "skills": [
+    {
+      "name": "revit-ios-families",
+      "displayTitle": "Семейства ИОС (ОВ / ВК / ЭОМ)",
+      "category": "ИОС",
+      "description": "Создание, параметризация и проверка инженерных семейств Revit (RFA): соединители, ADSK/ФОП, формулы, CSV size_lookup, каталоги TXT и светильники IES.",
+      "repo": "MEP-Core/revit-ios-families",
+      "branch": "main"
+    },
+    {
+      "name": "revit-ios-modeling",
+      "displayTitle": "Моделирование и оформление ИОС",
+      "category": "ИОС",
+      "description": "Моделирование и оформление инженерных сетей (ОВ, ВК, ПТ, ТМ, ЭОМ, СС) в Revit по DWG/DXF: трассировка, аудит коннекторов/коллизий, листы, Форма 3 и спецификации ADSK.",
+      "repo": "MEP-Core/revit-ios-modeling",
+      "branch": "main"
+    }
+  ]
+}
