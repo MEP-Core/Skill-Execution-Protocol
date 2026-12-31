@@ -221,6 +221,7 @@ namespace SepCli
                                 cfg.RevitIntegrationEnabled = true;
                             cfg.Save();
                             await SepSkillManager.ApplySelectionAsync(cfg, downloadFromGitHub: false);
+                            SepMcpManager.SyncMcpPolicyRules(cfg);
                         }
                         else if (sub == "off" || sub == "disable")
                         {

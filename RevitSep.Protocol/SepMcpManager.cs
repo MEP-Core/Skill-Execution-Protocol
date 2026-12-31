@@ -45,6 +45,7 @@ namespace RevitSep.Protocol
         [JsonProperty("enabledServers")] public List<string> EnabledServers { get; set; } = new List<string>();
         [JsonProperty("updatedClients")] public List<string> UpdatedClients { get; set; } = new List<string>();
         [JsonProperty("toggledAddins")] public List<string> ToggledAddins { get; set; } = new List<string>();
+        [JsonProperty("policyFilesUpdated")] public List<string> PolicyFilesUpdated { get; set; } = new List<string>();
         [JsonProperty("warnings")] public List<string> Warnings { get; set; } = new List<string>();
         [JsonProperty("errors")] public List<string> Errors { get; set; } = new List<string>();
     }
@@ -712,7 +713,207 @@ namespace RevitSep.Protocol
                 }
             }
 
+            // 3. Sync lightweight AI agent policy rules so even already-open chat sessions stop calling disabled MCPs!
+            try
+            {
+                result.PolicyFilesUpdated = SyncMcpPolicyRules(cfg, servers);
+            }
+            catch (Exception ex)
+            {
+                result.Warnings.Add($"Policy rules sync: {ex.Message}");
+            }
+
             return result;
+        }
+
+        // ─────────────────────────────────────────────────────────────────────
+        // 6. Lightweight AI Agent Policy Rules (blocks calls to disabled MCPs in active chats)
+        // ─────────────────────────────────────────────────────────────────────
+
+        private const string PolicyStartMarker = "<!-- SEP-MCP-POLICY:START -->";
+        private const string PolicyEndMarker   = "<!-- SEP-MCP-POLICY:END -->";
+
+        public static List<string> SyncMcpPolicyRules(SepConfig cfg, List<SepMcpServerDef> servers = null)
+        {
+            var touched = new List<string>();
+            cfg = cfg ?? SepConfig.Load();
+            servers = servers ?? DiscoverAndMergeServers(cfg);
+
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (string.IsNullOrWhiteSpace(home)) return touched;
+
+            var disabledClients = new HashSet<string>(cfg.DisabledMcpClients ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+
+            var disabledMcps = servers
+                .Where(s => s != null && !s.Enabled && !string.IsNullOrWhiteSpace(s.Id))
+                .Select(s => string.IsNullOrWhiteSpace(s.DisplayName) || string.Equals(s.DisplayName, s.Id, StringComparison.OrdinalIgnoreCase)
+                    ? $"`{s.Id}`"
+                    : $"`{s.Id}` ({s.DisplayName})")
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var enabledMcps = servers
+                .Where(s => s != null && s.Enabled && !string.IsNullOrWhiteSpace(s.Id))
+                .Select(s => $"`{s.Id}`")
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            bool hasRestrictions = disabledMcps.Count > 0 || !cfg.RevitIntegrationEnabled;
+            string policyBlock = hasRestrictions ? BuildPolicyMarkdownBlock(cfg, enabledMcps, disabledMcps) : null;
+
+            // 1. Antigravity: dedicated always_on rule in ~/.gemini/config/rules/sep-mcp-policy.md + ~/.gemini/GEMINI.md
+            string agyCfgDir = Path.Combine(home, ".gemini", "config");
+            if (Directory.Exists(agyCfgDir) && !disabledClients.Contains("Antigravity"))
+            {
+                string agyRuleFile = Path.Combine(agyCfgDir, "rules", "sep-mcp-policy.md");
+                if (WriteOrDeleteDedicatedRule(
+                    agyRuleFile,
+                    hasRestrictions
+                        ? "---\ntrigger: always_on\ndescription: Enforces user-disabled MCP servers and SEP integration settings from SEP Tray.\n---\n\n" + policyBlock
+                        : null))
+                {
+                    touched.Add("Antigravity");
+                }
+            }
+
+            // 2. Gemini CLI / Antigravity global ~/.gemini/GEMINI.md (only if ~/.gemini exists)
+            string geminiRoot = Path.Combine(home, ".gemini");
+            if (Directory.Exists(geminiRoot) && (!disabledClients.Contains("Antigravity") || !disabledClients.Contains("Gemini CLI")))
+            {
+                string geminiMd = Path.Combine(geminiRoot, "GEMINI.md");
+                if (UpsertOrRemoveMarkerBlock(geminiMd, policyBlock))
+                    touched.Add("GEMINI.md");
+            }
+
+            // 3. Claude Code: ~/.claude/CLAUDE.md
+            string claudeDir = Path.Combine(home, ".claude");
+            if (Directory.Exists(claudeDir) && !disabledClients.Contains("Claude Code"))
+            {
+                string claudeMd = Path.Combine(claudeDir, "CLAUDE.md");
+                if (UpsertOrRemoveMarkerBlock(claudeMd, policyBlock))
+                    touched.Add("Claude Code");
+            }
+
+            // 4. Cursor: ~/.cursor/rules/sep-mcp-policy.mdc
+            string cursorDir = Path.Combine(home, ".cursor");
+            if (Directory.Exists(cursorDir) && !disabledClients.Contains("Cursor"))
+            {
+                string cursorRule = Path.Combine(cursorDir, "rules", "sep-mcp-policy.mdc");
+                if (WriteOrDeleteDedicatedRule(
+                    cursorRule,
+                    hasRestrictions
+                        ? "---\ndescription: Enforces user-disabled MCP servers and SEP integration settings from SEP Tray.\nalwaysApply: true\n---\n\n" + policyBlock
+                        : null))
+                {
+                    touched.Add("Cursor");
+                }
+            }
+
+            // 5. Codex: ~/.codex/AGENTS.md
+            string codexDir = Path.Combine(home, ".codex");
+            if (Directory.Exists(codexDir) && !disabledClients.Contains("Codex"))
+            {
+                string codexMd = Path.Combine(codexDir, "AGENTS.md");
+                if (UpsertOrRemoveMarkerBlock(codexMd, policyBlock))
+                    touched.Add("Codex");
+            }
+
+            // 6. Windsurf: ~/.codeium/windsurf/memories/global_rules.md
+            string windsurfDir = Path.Combine(home, ".codeium", "windsurf");
+            if (Directory.Exists(windsurfDir) && !disabledClients.Contains("Windsurf"))
+            {
+                string windsurfMd = Path.Combine(windsurfDir, "memories", "global_rules.md");
+                if (UpsertOrRemoveMarkerBlock(windsurfMd, policyBlock))
+                    touched.Add("Windsurf");
+            }
+
+            return touched;
+        }
+
+        private static string BuildPolicyMarkdownBlock(SepConfig cfg, List<string> enabledMcps, List<string> disabledMcps)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine(PolicyStartMarker);
+            sb.AppendLine("## SEP Active Tool & MCP Policy (Auto-managed)");
+            sb.AppendLine();
+            sb.AppendLine("Follow the user's current toggle state configured in SEP Tray — **DO NOT invoke tools from any disabled MCP server or disabled integration**, even if those tools remain cached in the current conversation session:");
+            if (disabledMcps.Count > 0)
+                sb.AppendLine($"- **Disabled MCP servers (STRICTLY DO NOT CALL):** {string.Join(", ", disabledMcps)}");
+            if (enabledMcps.Count > 0)
+                sb.AppendLine($"- **Enabled MCP servers (allowed):** {string.Join(", ", enabledMcps)}");
+            if (!cfg.RevitIntegrationEnabled)
+                sb.AppendLine("- **Built-in SEP integration (`sep.exe` / `revit-sep`):** DISABLED — do NOT execute `sep` commands; use only the enabled MCP server(s) above.");
+            else
+                sb.AppendLine("- **Built-in SEP integration (`sep.exe` / `revit-sep`):** ENABLED (available for direct tasks and token savings).");
+            sb.Append(PolicyEndMarker);
+            return sb.ToString();
+        }
+
+        private static bool WriteOrDeleteDedicatedRule(string filePath, string content)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(content))
+                {
+                    if (File.Exists(filePath))
+                    {
+                        File.Delete(filePath);
+                        return true;
+                    }
+                    return false;
+                }
+
+                string dir = Path.GetDirectoryName(filePath);
+                if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+                WriteFileAtomic(filePath, content.TrimEnd() + Environment.NewLine);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private static bool UpsertOrRemoveMarkerBlock(string filePath, string blockContent)
+        {
+            try
+            {
+                bool exists = File.Exists(filePath);
+                if (!exists && string.IsNullOrWhiteSpace(blockContent))
+                    return false;
+
+                string existing = exists ? File.ReadAllText(filePath, Encoding.UTF8) : "";
+                string stripped = StripPolicyBlock(existing);
+
+                if (string.IsNullOrWhiteSpace(blockContent))
+                {
+                    if (!exists) return false;
+                    if (string.Equals(existing, stripped, StringComparison.Ordinal)) return false;
+
+                    if (string.IsNullOrWhiteSpace(stripped))
+                        File.Delete(filePath);
+                    else
+                        WriteFileAtomic(filePath, stripped.TrimEnd() + Environment.NewLine);
+                    return true;
+                }
+
+                string dir = Path.GetDirectoryName(filePath);
+                if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+
+                string combined = string.IsNullOrWhiteSpace(stripped)
+                    ? blockContent + Environment.NewLine
+                    : stripped.TrimEnd() + Environment.NewLine + Environment.NewLine + blockContent + Environment.NewLine;
+
+                WriteFileAtomic(filePath, combined);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private static string StripPolicyBlock(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            var rx = new Regex(
+                @"\r?\n?" + Regex.Escape(PolicyStartMarker) + @"[\s\S]*?" + Regex.Escape(PolicyEndMarker) + @"\r?\n?",
+                RegexOptions.Compiled);
+            return rx.Replace(text, "\n").Trim();
         }
 
         public static void RemoveServerFromAllClients(string serverId, SepConfig cfg)
