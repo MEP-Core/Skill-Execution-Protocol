@@ -1,0 +1,53 @@
+name: Publish Scheduled Release v2.0.0 (11.01.2027)
+
+on:
+  schedule:
+    # 11 January 2027 at 07:00 UTC (10:00 MSK)
+    - cron: '0 7 11 1 *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-draft-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Guard target year (2027)
+        id: guard
+        run: |
+          YEAR=$(date -u +%Y)
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$YEAR" != "2027" ]; then
+            echo "Current UTC year is $YEAR (target is 2027) — skipping."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish Draft Release v2.0.0
+        if: steps.guard.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: v2.0.0
+        run: |
+          set -euo pipefail
+          RELEASE_JSON=$(gh api "/repos/${REPO}/releases" --jq 'first(.[] | select(.tag_name == "v2.0.0"))')
+          if [ -z "$RELEASE_JSON" ] || [ "$RELEASE_JSON" = "null" ]; then
+            echo "Release ${TAG} not found."
+            exit 1
+          fi
+
+          IS_DRAFT=$(echo "$RELEASE_JSON" | jq -r '.draft')
+          RELEASE_ID=$(echo "$RELEASE_JSON" | jq -r '.id')
+
+          if [ "$IS_DRAFT" != "true" ]; then
+            echo "Release ${TAG} (id=${RELEASE_ID}) is already published — nothing to do."
+            exit 0
+          fi
+
+          echo "Publishing draft release ${TAG} (id=${RELEASE_ID})..."
+          gh api -X PATCH "/repos/${REPO}/releases/${RELEASE_ID}" \
+            -F draft=false \
+            -f make_latest=true >/dev/null
+          echo "Release ${TAG} published successfully!"
