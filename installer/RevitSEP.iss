@@ -17,7 +17,10 @@ DisableProgramGroupPage=yes
 OutputDir={#DistRoot}\installer
 OutputBaseFilename=RevitSEP_Setup_v{#AppVersion}
 SetupIconFile=..\RevitSep.Tray\Assets\sep_logo.ico
-UninstallDisplayIcon={commonappdata}\RevitSEP\app\RevitSep.Tray.exe
+WizardImageFile=wizard_banner.bmp
+WizardSmallImageFile=wizard_small.bmp
+WizardImageStretch=yes
+UninstallDisplayIcon={commonappdata}\RevitSEP\app\RevitSep.Tray.exe,0
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -69,7 +72,7 @@ Source: "{#DistRoot}\Addin_R2024\*"; DestDir: "{commonappdata}\RevitSEP\addin\R2
 Source: "{#DistRoot}\Addin_R2025\*"; DestDir: "{commonappdata}\RevitSEP\addin\R2025"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: revit2025
 
 [Icons]
-Name: "{commonprograms}\{#AppName}\SEP — Платформа скиллов"; Filename: "{commonappdata}\RevitSEP\app\RevitSep.Tray.exe"
+Name: "{commonprograms}\{#AppName}\SEP — Менеджер скиллов и MCP"; Filename: "{commonappdata}\RevitSEP\app\RevitSep.Tray.exe"; IconFilename: "{commonappdata}\RevitSEP\app\RevitSep.Tray.exe"
 Name: "{commonprograms}\{#AppName}\Удалить {#AppName}"; Filename: "{uninstallexe}"
 
 [Registry]
