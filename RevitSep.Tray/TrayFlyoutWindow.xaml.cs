@@ -513,7 +513,7 @@ namespace RevitSep.Tray
                 await SepSkillManager.RefreshRemoteCatalogAsync(cfg);
 
                 var platTask = UpdateService.CheckForUpdatesAsync(cfg);
-                var skillTask = SepSkillManager.CheckSkillUpdatesAsync(cfg);
+                var skillTask = SepSkillManager.CheckSkillUpdatesAsync(cfg, forceRefresh: notifyIfUpToDate);
                 await Task.WhenAll(platTask, skillTask);
 
                 var platRes = platTask.Result;

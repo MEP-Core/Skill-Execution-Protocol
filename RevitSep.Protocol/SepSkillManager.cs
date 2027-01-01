@@ -110,6 +110,9 @@ namespace RevitSep.Protocol
         private const string ManagedMarkerFile = ".sep-managed";
 
         private static readonly HttpClient Http = CreateHttpClient();
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Version, DateTime CheckedUtc)> RemoteVersionCache =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, (string, DateTime)>(StringComparer.OrdinalIgnoreCase);
+        private static readonly TimeSpan VersionCacheTtl = TimeSpan.FromMinutes(10);
 
         private static HttpClient CreateHttpClient()
         {
@@ -559,7 +562,7 @@ namespace RevitSep.Protocol
         /// for every enabled/installed skill that has a known GitHub repository (from catalog, SKILL.md `repository:`,
         /// .git/config, or custom URL).
         /// </summary>
-        public static async Task<List<SepSkillUpdateInfo>> CheckSkillUpdatesAsync(SepConfig cfg = null)
+        public static async Task<List<SepSkillUpdateInfo>> CheckSkillUpdatesAsync(SepConfig cfg = null, bool forceRefresh = false)
         {
             cfg = cfg ?? SepConfig.Load();
             var catalog = ListCatalogSkills(cfg, onlyEnabled: false);
@@ -572,7 +575,7 @@ namespace RevitSep.Protocol
                 var def = ToRemoteDef(skill);
                 if (def == null || string.IsNullOrWhiteSpace(def.Repo)) return null;
 
-                string remoteVer = await FetchRemoteSkillVersionAsync(def).ConfigureAwait(false);
+                string remoteVer = await FetchRemoteSkillVersionAsync(def, timeoutMs: 4000, forceRefresh: forceRefresh).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(remoteVer)) return null;
 
                 string localVer = (skill.Version ?? "").Trim().TrimStart('v', 'V');
@@ -595,8 +598,16 @@ namespace RevitSep.Protocol
             return results.Where(r => r != null).ToList();
         }
 
-        private static async Task<string> FetchRemoteSkillVersionAsync(SepRemoteSkillDef def, int timeoutMs = 4000)
+        private static async Task<string> FetchRemoteSkillVersionAsync(SepRemoteSkillDef def, int timeoutMs = 2500, bool forceRefresh = false)
         {
+            def?.NormalizeUrls();
+            string cacheKey = $"{def?.Repo}|{def?.Branch}|{def?.SubPath}";
+            if (!forceRefresh && RemoteVersionCache.TryGetValue(cacheKey, out var cached) &&
+                (DateTime.UtcNow - cached.CheckedUtc) < VersionCacheTtl)
+            {
+                return cached.Version;
+            }
+
             using var cts = new System.Threading.CancellationTokenSource(timeoutMs);
 
             // 1. Fast path: raw VERSION file (~20 bytes, no GitHub API rate limit!)
@@ -609,7 +620,11 @@ namespace RevitSep.Protocol
                     if (resp.IsSuccessStatusCode)
                     {
                         string raw = (await resp.Content.ReadAsStringAsync().ConfigureAwait(false)).Trim().TrimStart('v', 'V');
-                        if (Regex.IsMatch(raw, @"^\d+\.\d+(\.\d+)?")) return raw;
+                        if (Regex.IsMatch(raw, @"^\d+\.\d+(\.\d+)?"))
+                        {
+                            RemoteVersionCache[cacheKey] = (raw, DateTime.UtcNow);
+                            return raw;
+                        }
                     }
                 }
             }
@@ -627,7 +642,10 @@ namespace RevitSep.Protocol
                         string md = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
                         string ver = ExtractYamlField(md, "version")?.Trim().TrimStart('v', 'V');
                         if (!string.IsNullOrWhiteSpace(ver) && Regex.IsMatch(ver, @"^\d+\.\d+(\.\d+)?"))
+                        {
+                            RemoteVersionCache[cacheKey] = (ver, DateTime.UtcNow);
                             return ver;
+                        }
                     }
                 }
             }
@@ -854,7 +872,7 @@ namespace RevitSep.Protocol
                         if (!hasLocal)
                             return (Skill: skill, Remote: remote, NeedDownload: true, RemoteVer: (string)null);
 
-                        string remoteVer = await FetchRemoteSkillVersionAsync(remote, timeoutMs: 3500).ConfigureAwait(false);
+                        string remoteVer = await FetchRemoteSkillVersionAsync(remote, timeoutMs: 2500, forceRefresh: false).ConfigureAwait(false);
                         if (string.IsNullOrWhiteSpace(remoteVer))
                             return (Skill: skill, Remote: remote, NeedDownload: false, RemoteVer: (string)null);
 
