@@ -346,7 +346,7 @@ namespace RevitSep.Tray
                         ? $"Revit {v.Year} запущен — переключение сработает сразу (пауза/запуск канала)"
                         : $"Revit {v.Year} — клик включает или отключает SEP для этой версии"
                 };
-                StyleChipButton(btn, v.IsSepEnabled);
+                StyleChipButton(btn, v.IsSelected);
                 btn.Click += RevitVersionChip_Click;
                 RevitVersionChips.Children.Add(btn);
             }
@@ -594,8 +594,9 @@ namespace RevitSep.Tray
                 var item = _revitVersions.FirstOrDefault(v => string.Equals(v.Year, yr, StringComparison.OrdinalIgnoreCase));
                 if (item != null)
                 {
-                    item.IsSepEnabled = !item.IsSepEnabled;
-                    StyleChipButton(btn, item.IsSepEnabled);
+                    item.IsSelected = !item.IsSelected;
+                    item.IsSepEnabled = (ChkSepRevit.IsChecked == true) && item.IsSelected;
+                    StyleChipButton(btn, item.IsSelected);
                     UpdateFooterSummary();
                 }
             }
@@ -917,10 +918,10 @@ namespace RevitSep.Tray
             _suppressDeactivate = true;
             try
             {
-                // 1. Save Revit SEP integration state (global + per-version)
+                // 1. Save Revit SEP integration state (global + preserved per-version selection!)
                 _config.RevitIntegrationEnabled = ChkSepRevit.IsChecked == true;
                 _config.DisabledRevitVersions = _revitVersions
-                    .Where(v => !v.IsSepEnabled)
+                    .Where(v => !v.IsSelected)
                     .Select(v => v.Year)
                     .ToList();
 

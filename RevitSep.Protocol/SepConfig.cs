@@ -80,12 +80,24 @@ namespace RevitSep.Protocol
         [JsonProperty("lastCheckedUtc")]
         public DateTime? LastCheckedUtc { get; set; }
 
-        public bool IsRevitVersionEnabled(string revitYear)
+        /// <summary>
+        /// Saved per-version selection (independent of the master ON/OFF toggle so turning
+        /// SEP OFF and back ON restores the exact previously selected Revit versions).
+        /// </summary>
+        public bool IsVersionSelected(string revitYear)
         {
-            if (!RevitIntegrationEnabled) return false;
             if (string.IsNullOrWhiteSpace(revitYear)) return true;
             if (DisabledRevitVersions == null) return true;
             return !DisabledRevitVersions.Any(v => string.Equals(v?.Trim(), revitYear.Trim(), StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>
+        /// Effective runtime state: true only when master integration is ON and this version is selected.
+        /// </summary>
+        public bool IsRevitVersionEnabled(string revitYear)
+        {
+            if (!RevitIntegrationEnabled) return false;
+            return IsVersionSelected(revitYear);
         }
 
         public static string GetRootDir()
@@ -140,6 +152,7 @@ namespace RevitSep.Protocol
 
         public void Save()
         {
+            Version = SepConstants.ProtocolVersion;
             if (EnabledSkills == null) EnabledSkills = new List<string>();
             if (DisabledSkills == null) DisabledSkills = new List<string>();
             if (DisabledRevitVersions == null) DisabledRevitVersions = new List<string>();

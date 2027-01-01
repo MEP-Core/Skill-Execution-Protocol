@@ -15,6 +15,7 @@ namespace RevitSep.Protocol
         [JsonProperty("year")] public string Year { get; set; }
         [JsonProperty("isInstalled")] public bool IsInstalled { get; set; }
         [JsonProperty("hasSepAddin")] public bool HasSepAddin { get; set; }
+        [JsonProperty("isSelected")] public bool IsSelected { get; set; }
         [JsonProperty("isSepEnabled")] public bool IsSepEnabled { get; set; }
         [JsonProperty("isRunning")] public bool IsRunning { get; set; }
     }
@@ -96,6 +97,7 @@ namespace RevitSep.Protocol
                     Year = yr,
                     IsInstalled = hasExe,
                     HasSepAddin = hasSep,
+                    IsSelected = cfg.IsVersionSelected(yr),
                     IsSepEnabled = cfg.IsRevitVersionEnabled(yr),
                     IsRunning = runningYears.Contains(yr)
                 });
