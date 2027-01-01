@@ -595,15 +595,17 @@ namespace RevitSep.Protocol
             return results.Where(r => r != null).ToList();
         }
 
-        private static async Task<string> FetchRemoteSkillVersionAsync(SepRemoteSkillDef def)
+        private static async Task<string> FetchRemoteSkillVersionAsync(SepRemoteSkillDef def, int timeoutMs = 4000)
         {
+            using var cts = new System.Threading.CancellationTokenSource(timeoutMs);
+
             // 1. Fast path: raw VERSION file (~20 bytes, no GitHub API rate limit!)
             try
             {
                 string verUrl = def.GetRawFileUrl("VERSION");
                 if (!string.IsNullOrWhiteSpace(verUrl))
                 {
-                    using var resp = await Http.GetAsync(verUrl).ConfigureAwait(false);
+                    using var resp = await Http.GetAsync(verUrl, cts.Token).ConfigureAwait(false);
                     if (resp.IsSuccessStatusCode)
                     {
                         string raw = (await resp.Content.ReadAsStringAsync().ConfigureAwait(false)).Trim().TrimStart('v', 'V');
@@ -619,7 +621,7 @@ namespace RevitSep.Protocol
                 string mdUrl = def.GetRawFileUrl("SKILL.md");
                 if (!string.IsNullOrWhiteSpace(mdUrl))
                 {
-                    using var resp = await Http.GetAsync(mdUrl).ConfigureAwait(false);
+                    using var resp = await Http.GetAsync(mdUrl, cts.Token).ConfigureAwait(false);
                     if (resp.IsSuccessStatusCode)
                     {
                         string md = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
@@ -831,25 +833,55 @@ namespace RevitSep.Protocol
 
             var result = new SepApplyResult();
 
-            // 1. Download/refresh EVERY checked skill that has a GitHub source (catalog, SKILL.md `repository:`, or custom URL!)
+            // 1. Fast version check first: ONLY download from GitHub if the skill is missing locally OR a newer version is available!
             if (downloadFromGitHub)
             {
-                foreach (var skill in preCatalog.Where(s => !s.IsCore && enabledSet.Contains(s.Name) && !string.IsNullOrWhiteSpace(s.ZipUrl)))
+                var remoteCandidates = preCatalog
+                    .Where(s => !s.IsCore && enabledSet.Contains(s.Name) && !string.IsNullOrWhiteSpace(s.ZipUrl))
+                    .ToList();
+
+                if (remoteCandidates.Count > 0)
                 {
-                    var remote = ToRemoteDef(skill);
-                    if (remote == null) continue;
-                    try
+                    onProgress?.Invoke("Проверка версий скиллов...");
+
+                    var checkTasks = remoteCandidates.Select(async skill =>
                     {
-                        bool ok = await DownloadRemoteSkillAsync(remote, onProgress).ConfigureAwait(false);
-                        if (ok) result.DownloadedSkills.Add(skill.Name);
-                    }
-                    catch (Exception ex)
-                    {
+                        var remote = ToRemoteDef(skill);
+                        if (remote == null) return (Skill: skill, Remote: (SepRemoteSkillDef)null, NeedDownload: false, RemoteVer: (string)null);
+
                         string localCache = Path.Combine(SepConfig.GetCanonicalSkillsDir(), skill.FolderName ?? skill.Name, "SKILL.md");
-                        if (File.Exists(localCache))
-                            result.Warnings.Add($"{skill.Name}: оффлайн-кэш ({ex.Message})");
-                        else
-                            result.Errors.Add($"Не удалось скачать {skill.Name}: {ex.Message}");
+                        bool hasLocal = skill.IsDownloaded && File.Exists(localCache);
+                        if (!hasLocal)
+                            return (Skill: skill, Remote: remote, NeedDownload: true, RemoteVer: (string)null);
+
+                        string remoteVer = await FetchRemoteSkillVersionAsync(remote, timeoutMs: 3500).ConfigureAwait(false);
+                        if (string.IsNullOrWhiteSpace(remoteVer))
+                            return (Skill: skill, Remote: remote, NeedDownload: false, RemoteVer: (string)null);
+
+                        string localVer = (skill.Version ?? "").Trim().TrimStart('v', 'V');
+                        bool isNewer = string.IsNullOrWhiteSpace(localVer) || CompareSemVer(remoteVer, localVer) > 0;
+                        return (Skill: skill, Remote: remote, NeedDownload: isNewer, RemoteVer: remoteVer);
+                    }).ToList();
+
+                    var checks = await Task.WhenAll(checkTasks).ConfigureAwait(false);
+
+                    foreach (var item in checks.Where(c => c.NeedDownload && c.Remote != null))
+                    {
+                        try
+                        {
+                            string verSuffix = string.IsNullOrWhiteSpace(item.RemoteVer) ? "" : $" v{item.RemoteVer}";
+                            onProgress?.Invoke($"Обновление {item.Skill.Name}{verSuffix}...");
+                            bool ok = await DownloadRemoteSkillAsync(item.Remote, onProgress).ConfigureAwait(false);
+                            if (ok) result.DownloadedSkills.Add(item.Skill.Name);
+                        }
+                        catch (Exception ex)
+                        {
+                            string localCache = Path.Combine(SepConfig.GetCanonicalSkillsDir(), item.Skill.FolderName ?? item.Skill.Name, "SKILL.md");
+                            if (File.Exists(localCache))
+                                result.Warnings.Add($"{item.Skill.Name}: оффлайн-кэш ({ex.Message})");
+                            else
+                                result.Errors.Add($"Не удалось скачать {item.Skill.Name}: {ex.Message}");
+                        }
                     }
                 }
             }

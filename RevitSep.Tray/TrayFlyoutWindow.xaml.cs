@@ -960,12 +960,12 @@ namespace RevitSep.Tray
                     return;
                 }
 
-                ReloadData();
                 string sepInfo = _config.RevitIntegrationEnabled ? "SEP: ВКЛ" : "SEP: ВЫКЛ";
                 string mcpInfo = $"MCP: {mcpRes.EnabledServers.Count}";
+                string dlInfo = skillRes.DownloadedSkills.Count > 0 ? $" · ↓ {skillRes.DownloadedSkills.Count}" : "";
                 TxtStatus.Foreground = new SolidColorBrush(Color.FromRgb(34, 197, 94));
-                TxtStatus.Text = $"✓ Применено · {sepInfo} · {mcpInfo} ({string.Join(", ", mcpRes.UpdatedClients)})";
-                await Task.Delay(950);
+                TxtStatus.Text = $"✓ Применено · {sepInfo} · {mcpInfo}{dlInfo}";
+                await Task.Delay(420);
                 Hide();
             }
             finally
